@@ -1,0 +1,32 @@
+{
+  "zero_shot": {
+    "macro_f1": 0.43053738184986645,
+    "prompt_template": "Task: Classify the stance of a reply tweet towards a source tweet.\n\nSource Tweet: {source_text}\nReply Tweet: {reply_text}\n\nThe reply's stance must be one of:\n- Support: The reply agrees with or supports the source tweet\n- Deny: The reply disagrees with or refutes the source tweet\n- Query: The reply asks for clarification or more information\n- Comment: The reply comments without expressing a clear stance\n\nClassification:"
+  },
+  "few_shot": {
+    "macro_f1": 0.4039643738044901,
+    "prompt_template": "Task: Classify the stance of a reply tweet towards a source tweet.\n\nExamples:\n\nSource Tweet: {ex1_source}\nReply Tweet: {ex1_reply}\nClassification: {ex1_label}\n\nSource Tweet: {ex2_source}\nReply Tweet: {ex2_reply}\nClassification: {ex2_label}\n\nSource Tweet: {ex3_source}\nReply Tweet: {ex3_reply}\nClassification: {ex3_label}\n\nSource Tweet: {ex4_source}\nReply Tweet: {ex4_reply}\nClassification: {ex4_label}\n\nNow classify this:\nSource Tweet: {source_text}\nReply Tweet: {reply_text}\nClassification:",
+    "examples": [
+      {
+        "label": "support",
+        "source": "Charlie Hebdo shooting latest: 12 dead and gunmen still at large http://t.co/6jRqXgPogM http://t.co/",
+        "reply": "Dua belas.\n\nRT @thei100: Charlie Hebdo shooting latest: 12 dead and gunmen still at large http://t.c"
+      },
+      {
+        "label": "deny",
+        "source": "Remarkably, despite the military-style police presence in #Ferguson, a known killer was able to skip",
+        "reply": "@TheDailyEdge What's that they say? \"If he's not guilty, then why did he run?!\""
+      },
+      {
+        "label": "query",
+        "source": "Full statement from PM Abbott on #Sydneysiege #MartinPlace #Lindt. http://t.co/7ilKZGNBDz",
+        "reply": "@latikambourke Isn't it etiquette to remove names from a press release?"
+      },
+      {
+        "label": "comment",
+        "source": "Gunman's headband reads, \"We are your soldiers O Muhammad\".\n#MartinPlace #SydneySiege http://t.co/gg",
+        "reply": "@majanahi @princekhattab  these people are but a tiny minority but sadly contaminate world opinion"
+      }
+    ]
+  }
+}
