@@ -1,11 +1,11 @@
 {
   "zero_shot": {
-    "macro_f1": 0.43053738184986645,
-    "prompt_template": "Task: Classify the stance of a reply tweet towards a source tweet.\n\nSource Tweet: {source_text}\nReply Tweet: {reply_text}\n\nThe reply's stance must be one of:\n- Support: The reply agrees with or supports the source tweet\n- Deny: The reply disagrees with or refutes the source tweet\n- Query: The reply asks for clarification or more information\n- Comment: The reply comments without expressing a clear stance\n\nClassification:"
+    "macro_f1": 0.4580176042862609,
+    "prompt_template": "Task: Classify the stance of a reply tweet towards a source tweet.\n\nSource Tweet: {source_text}\n\n{conversation_context}Reply Tweet: {reply_text}\n\nThe reply's stance must be one of:\n- Support: The reply agrees with or supports the source tweet\n- Deny: The reply disagrees with or refutes the source tweet\n- Query: The reply asks for clarification or more information\n- Comment: The reply comments without expressing a clear stance\n\nClassification:"
   },
   "few_shot": {
-    "macro_f1": 0.4039643738044901,
-    "prompt_template": "Task: Classify the stance of a reply tweet towards a source tweet.\n\nExamples:\n\nSource Tweet: {ex1_source}\nReply Tweet: {ex1_reply}\nClassification: {ex1_label}\n\nSource Tweet: {ex2_source}\nReply Tweet: {ex2_reply}\nClassification: {ex2_label}\n\nSource Tweet: {ex3_source}\nReply Tweet: {ex3_reply}\nClassification: {ex3_label}\n\nSource Tweet: {ex4_source}\nReply Tweet: {ex4_reply}\nClassification: {ex4_label}\n\nNow classify this:\nSource Tweet: {source_text}\nReply Tweet: {reply_text}\nClassification:",
+    "macro_f1": 0.4088947544829898,
+    "prompt_template": "Task: Classify the stance of a reply tweet towards a source tweet.\n\nExamples:\n\nSource Tweet: {ex1_source}\n{ex1_context}Reply Tweet: {ex1_reply}\nClassification: {ex1_label}\n\nSource Tweet: {ex2_source}\n{ex2_context}Reply Tweet: {ex2_reply}\nClassification: {ex2_label}\n\nSource Tweet: {ex3_source}\n{ex3_context}Reply Tweet: {ex3_reply}\nClassification: {ex3_label}\n\nSource Tweet: {ex4_source}\n{ex4_context}Reply Tweet: {ex4_reply}\nClassification: {ex4_label}\n\nNow classify this:\nSource Tweet: {source_text}\n{conversation_context}Reply Tweet: {reply_text}\nClassification:",
     "examples": [
       {
         "label": "support",
