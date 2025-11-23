@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import Dataset, DataLoader, WeightedRandomSampler
 from transformers import AutoTokenizer, AutoModel, AutoConfig
 from sklearn.metrics import (
     classification_report, confusion_matrix, 
@@ -50,30 +50,40 @@ class Config:
     LABEL2ID = {'support': 0, 'deny': 1, 'query': 2, 'comment': 3}
     ID2LABEL = {0: 'support', 1: 'deny', 2: 'query', 3: 'comment'}
     
-    # Training hyperparameters
-    BATCH_SIZE = 16
-    LEARNING_RATE = 2e-5
-    NUM_EPOCHS = 10
-    WARMUP_RATIO = 0.1
-    WEIGHT_DECAY = 0.01
+    # Training hyperparameters (from grid search best_hyperparameters.json)
+    BATCH_SIZE = 8  # Optimal from grid search
+    GRADIENT_ACCUMULATION_STEPS = 4  # Effective batch size = 32
+    LEARNING_RATE = 2.1719232969593622e-05  # Optimal from grid search
+    NUM_EPOCHS = 10  # Optimal from grid search (prevents overfitting)
+    WARMUP_RATIO = 0.09210080905033519  # Optimal from grid search
+    WEIGHT_DECAY = 0.030360322629674162  # Optimal from grid search
+    DROPOUT = 0.22632694072632453  # Optimal from grid search
+    HIDDEN_DROPOUT = 0.2199942098151145  # Optimal from grid search
     
-    # Class imbalance mitigation
+    # Class imbalance mitigation - ENHANCED FOR BETTER PERFORMANCE
     USE_CLASS_WEIGHTS = True
-    MINORITY_CLASS_WEIGHT = 5.0  # Reduced from 8.0
-    USE_FOCAL_LOSS = True
+    USE_WEIGHTED_SAMPLING = True  # WeightedRandomSampler for balanced batches
+    LABEL_SMOOTHING = 0.1  # Label smoothing to prevent overconfidence
+    # Compute weights automatically based on inverse frequency
+    # No extreme manual weighting that can destabilize training
+    USE_FOCAL_LOSS = False  # Disable focal loss to simplify
     FOCAL_ALPHA = 0.25
-    FOCAL_GAMMA = 2.0  # High gamma for hard examples
+    FOCAL_GAMMA = 2.0
     
     # Training strategies
-    FREEZE_BERT_EPOCHS = 2  # Number of epochs to freeze BERT layers
+    FREEZE_BERT_EPOCHS = 0  # Fine-tune from start for maximum performance
     USE_STRATIFIED_KFOLD = False  # Set to True for cross-validation
     N_SPLITS = 5
+    
+    # Data augmentation (set to True to enable)
+    USE_AUGMENTATION = False  # Can enable for further boost
+    AUGMENTATION_RATIO = 0.3  # Augment 30% of minority classes
     
     # Paths (adjust these to your data directory)
     DATA_DIR = "./rumorval/traindev"
     TRAIN_FILE = "rumoureval-subtaskA-train.json"
     DEV_FILE = "rumoureval-subtaskA-dev.json"
-    TEST_FILE = "rumoureval-subtaskA-train.json"
+    TEST_FILE = "rumoureval-subtaskA-dev.json"  # Fixed: use dev set for testing
     
     # Output
     OUTPUT_DIR = "./output"
@@ -87,56 +97,173 @@ def normalize_tweet(text):
     - User mentions normalized to @USER
     - URLs normalized to HTTPURL
     """
-    # This is a simplified version - for production, use the official preprocessing
-    # from: https://github.com/VinAIResearch/BERTweet
     import re
     
-    # Normalize URLs
-    text = re.sub(r'http\S+', 'HTTPURL', text)
+    if not isinstance(text, str):
+        text = str(text)
+    
+    # Normalize URLs (more comprehensive patterns)
+    text = re.sub(r'https?://\S+', 'HTTPURL', text)
     text = re.sub(r'www\.\S+', 'HTTPURL', text)
+    text = re.sub(r't\.co/\S+', 'HTTPURL', text)
     
     # Normalize user mentions
-    text = re.sub(r'@\w+', '@USER', text)
+    text = re.sub(r'@[A-Za-z0-9_]+', '@USER', text)
+    
+    # Clean up extra whitespace
+    text = re.sub(r'\s+', ' ', text).strip()
     
     return text
 
 
+def augment_tweet(text):
+    """
+    Simple data augmentation for tweets.
+    Uses synonym replacement and random word deletion.
+    """
+    import re
+    import random
+    
+    words = text.split()
+    
+    # Skip very short texts
+    if len(words) < 3:
+        return text
+    
+    # Random word deletion (10% chance per word, excluding special tokens)
+    augmented_words = []
+    for word in words:
+        if word in ['@USER', 'HTTPURL'] or random.random() > 0.1:
+            augmented_words.append(word)
+    
+    # Ensure we don't delete everything
+    if len(augmented_words) == 0:
+        augmented_words = words
+    
+    return ' '.join(augmented_words)
+
+
+def load_tweet_text(tweet_id, rumoureval_data_dir):
+    """
+    Load tweet text from RumourEval data directory structure.
+    Searches through all event folders to find the tweet JSON file.
+    """
+    # Search through all event directories
+    for event_dir in os.listdir(rumoureval_data_dir):
+        event_path = os.path.join(rumoureval_data_dir, event_dir)
+        if not os.path.isdir(event_path):
+            continue
+        
+        # Search through all source tweet directories
+        for source_id in os.listdir(event_path):
+            source_path = os.path.join(event_path, source_id)
+            if not os.path.isdir(source_path):
+                continue
+            
+            # Check source tweet
+            source_tweet_file = os.path.join(source_path, 'source-tweet', f'{source_id}.json')
+            if os.path.exists(source_tweet_file) and source_id == tweet_id:
+                with open(source_tweet_file, 'r', encoding='utf-8') as f:
+                    tweet_data = json.load(f)
+                    return tweet_data.get('text', '')
+            
+            # Check replies
+            replies_dir = os.path.join(source_path, 'replies')
+            if os.path.exists(replies_dir):
+                reply_file = os.path.join(replies_dir, f'{tweet_id}.json')
+                if os.path.exists(reply_file):
+                    with open(reply_file, 'r', encoding='utf-8') as f:
+                        tweet_data = json.load(f)
+                        return tweet_data.get('text', '')
+    
+    return f'Tweet {tweet_id}'  # Fallback if not found
+
+
+def find_source_tweet_for_reply(reply_id, rumoureval_data_dir):
+    """
+    Find the source tweet ID for a given reply tweet ID.
+    """
+    for event_dir in os.listdir(rumoureval_data_dir):
+        event_path = os.path.join(rumoureval_data_dir, event_dir)
+        if not os.path.isdir(event_path):
+            continue
+        
+        for source_id in os.listdir(event_path):
+            source_path = os.path.join(event_path, source_id)
+            if not os.path.isdir(source_path):
+                continue
+            
+            # Check if this reply exists in this source's replies
+            replies_dir = os.path.join(source_path, 'replies')
+            if os.path.exists(replies_dir):
+                reply_file = os.path.join(replies_dir, f'{reply_id}.json')
+                if os.path.exists(reply_file):
+                    return source_id
+    
+    return None
+
+
 def load_rumoureval_data(data_dir, filename):
     """
-    Load RumourEval dataset from JSON format.
+    Load RumourEval dataset from JSON format with actual tweet text.
     
-    Expected format (actual RumourEval format):
+    Expected format:
     {
         "tweet_id": "label"  # label is a string: support/deny/query/comment
     }
     
-    Note: This loads only the labels. Tweet text needs to be loaded separately
-    from the tweet files in the rumoureval-data directory structure.
-    For this simplified version, we use placeholder text.
+    Loads actual tweet text from the rumoureval-data directory structure.
     """
     filepath = os.path.join(data_dir, filename)
+    
+    # Get the parent directory and locate rumoureval-data
+    parent_dir = os.path.dirname(data_dir)
+    rumoureval_data_dir = os.path.join(parent_dir, 'rumoureval-data')
+    
+    if not os.path.exists(rumoureval_data_dir):
+        print(f"Warning: Could not find rumoureval-data directory at {rumoureval_data_dir}")
+        print("Using placeholder text instead.")
+        rumoureval_data_dir = None
     
     with open(filepath, 'r', encoding='utf-8') as f:
         data = json.load(f)
     
     records = []
-    for tweet_id, label in data.items():
-        # If label is a string (actual RumourEval format)
-        if isinstance(label, str):
-            record = {
-                'tweet_id': tweet_id,
-                'source_text': f'Source tweet {tweet_id}',  # Placeholder - should load from files
-                'reply_text': f'Reply tweet {tweet_id}',    # Placeholder - should load from files
-                'label': label
-            }
-        # If label is a dict (custom format)
+    print(f"Loading {len(data)} tweets from {filename}...")
+    
+    for tweet_id, label in tqdm(data.items(), desc="Loading tweets"):
+        # Load actual tweet text if directory exists
+        if rumoureval_data_dir and os.path.exists(rumoureval_data_dir):
+            reply_text = load_tweet_text(tweet_id, rumoureval_data_dir)
+            source_id = find_source_tweet_for_reply(tweet_id, rumoureval_data_dir)
+            
+            if source_id:
+                source_text = load_tweet_text(source_id, rumoureval_data_dir)
+            else:
+                # This might be a source tweet itself
+                source_text = reply_text
         else:
-            record = {
-                'tweet_id': tweet_id,
-                'source_text': label.get('source_text', ''),
-                'reply_text': label.get('reply_text', ''),
-                'label': label.get('label', 'comment')
-            }
+            # Fallback to placeholders
+            source_text = f'Source tweet {tweet_id}'
+            reply_text = f'Reply tweet {tweet_id}'
+        
+        # Handle both string labels and dict format
+        if isinstance(label, str):
+            record_label = label
+        else:
+            record_label = label.get('label', 'comment')
+            # Override text if provided in dict
+            if 'source_text' in label:
+                source_text = label['source_text']
+            if 'reply_text' in label:
+                reply_text = label['reply_text']
+        
+        record = {
+            'tweet_id': tweet_id,
+            'source_text': source_text,
+            'reply_text': reply_text,
+            'label': record_label
+        }
         records.append(record)
     
     df = pd.DataFrame(records)
@@ -144,6 +271,8 @@ def load_rumoureval_data(data_dir, filename):
     # Normalize tweet text for BERTweet
     df['source_text'] = df['source_text'].apply(normalize_tweet)
     df['reply_text'] = df['reply_text'].apply(normalize_tweet)
+    
+    print(f"Successfully loaded {len(df)} samples.")
     
     return df
 
@@ -231,11 +360,15 @@ class BERTweetStanceClassifier(nn.Module):
     4. Linear layer for 4-way classification
     5. Softmax for probability distribution over classes
     """
-    def __init__(self, model_name, num_classes, dropout=0.3):
+    def __init__(self, model_name, num_classes, dropout=0.3, hidden_dropout=0.2):
         super(BERTweetStanceClassifier, self).__init__()
         
+        # Load config and set optimal dropout
         self.config = AutoConfig.from_pretrained(model_name)
-        self.bertweet = AutoModel.from_pretrained(model_name)
+        self.config.hidden_dropout_prob = hidden_dropout
+        self.config.attention_probs_dropout_prob = hidden_dropout
+        
+        self.bertweet = AutoModel.from_pretrained(model_name, config=self.config)
         
         # Classification head
         self.dropout = nn.Dropout(dropout)
@@ -269,10 +402,10 @@ class BERTweetStanceClassifier(nn.Module):
             param.requires_grad = True
 
 
-def compute_class_weights(labels, num_classes, minority_weight=8.0):
+def compute_class_weights(labels, num_classes):
     """
     Compute class weights for handling imbalance.
-    Uses aggressive weighting for minority classes.
+    Uses simple inverse frequency weighting (balanced approach).
     """
     counts = Counter(labels)
     total = len(labels)
@@ -281,25 +414,48 @@ def compute_class_weights(labels, num_classes, minority_weight=8.0):
     for i in range(num_classes):
         count = counts.get(i, 1)
         freq = count / total
-        
-        # Inverse frequency with boost for rare classes
-        if freq < 0.15:  # Minority class (deny, query)
-            weight = minority_weight * (1.0 / freq)
-        else:  # Majority classes
-            weight = 1.0 / freq
-        
+        # Simple inverse frequency
+        weight = 1.0 / freq
         weights.append(weight)
     
     weights = torch.FloatTensor(weights)
     
-    # Normalize so sum equals num_classes
+    # Normalize so mean equals 1.0
     weights = weights / weights.mean()
     
     return weights
 
 
-def train_epoch(model, dataloader, optimizer, criterion, device, epoch, freeze_epochs):
-    """Train for one epoch"""
+def create_weighted_sampler(labels, num_classes):
+    """
+    Create WeightedRandomSampler for balanced batch sampling.
+    This ensures minority classes appear more frequently in training batches.
+    """
+    # Count samples per class
+    class_counts = Counter(labels)
+    
+    # Compute weight for each class (inverse frequency)
+    class_weights = {}
+    total = len(labels)
+    for class_id in range(num_classes):
+        count = class_counts.get(class_id, 1)
+        class_weights[class_id] = total / (num_classes * count)
+    
+    # Assign weight to each sample based on its class
+    sample_weights = [class_weights[label] for label in labels]
+    
+    # Create sampler
+    sampler = WeightedRandomSampler(
+        weights=sample_weights,
+        num_samples=len(sample_weights),
+        replacement=True
+    )
+    
+    return sampler
+
+
+def train_epoch(model, dataloader, optimizer, criterion, device, epoch, freeze_epochs, gradient_accumulation_steps=1):
+    """Train for one epoch with gradient accumulation support"""
     model.train()
     
     # Freeze/unfreeze BERT layers based on epoch
@@ -314,9 +470,9 @@ def train_epoch(model, dataloader, optimizer, criterion, device, epoch, freeze_e
     
     progress_bar = tqdm(dataloader, desc=f'Training Epoch {epoch+1}')
     
-    for batch in progress_bar:
-        optimizer.zero_grad()
-        
+    optimizer.zero_grad()
+    
+    for batch_idx, batch in enumerate(progress_bar):
         input_ids = batch['input_ids'].to(device)
         attention_mask = batch['attention_mask'].to(device)
         labels = batch['label'].to(device)
@@ -325,19 +481,32 @@ def train_epoch(model, dataloader, optimizer, criterion, device, epoch, freeze_e
         logits = model(input_ids, attention_mask)
         loss = criterion(logits, labels)
         
+        # Scale loss for gradient accumulation
+        loss = loss / gradient_accumulation_steps
+        
         # Backward pass
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-        optimizer.step()
         
-        total_loss += loss.item()
+        # Update weights every N steps
+        if (batch_idx + 1) % gradient_accumulation_steps == 0:
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            optimizer.step()
+            optimizer.zero_grad()
+        
+        total_loss += loss.item() * gradient_accumulation_steps
         
         # Store predictions
         preds = torch.argmax(logits, dim=1)
         predictions.extend(preds.cpu().numpy())
         true_labels.extend(labels.cpu().numpy())
         
-        progress_bar.set_postfix({'loss': loss.item()})
+        progress_bar.set_postfix({'loss': loss.item() * gradient_accumulation_steps})
+    
+    # Final optimizer step if there are remaining gradients
+    if len(dataloader) % gradient_accumulation_steps != 0:
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+        optimizer.step()
+        optimizer.zero_grad()
     
     avg_loss = total_loss / len(dataloader)
     macro_f1 = f1_score(true_labels, predictions, average='macro')
@@ -504,43 +673,67 @@ def main():
         percentage = (count / len(train_df)) * 100
         print(f"  {label}: {count} ({percentage:.2f}%)")
     
+    # Compute train_labels for class weights and sampling
+    train_labels = [config.LABEL2ID[label] for label in train_df['label']]
+    
     # Create datasets
     train_dataset = StanceDataset(train_df, tokenizer, config.MAX_LENGTH, config.LABEL2ID)
     dev_dataset = StanceDataset(dev_df, tokenizer, config.MAX_LENGTH, config.LABEL2ID)
     test_dataset = StanceDataset(test_df, tokenizer, config.MAX_LENGTH, config.LABEL2ID)
     
-    # Create dataloaders
-    train_loader = DataLoader(train_dataset, batch_size=config.BATCH_SIZE, shuffle=True)
+    # Create dataloaders with weighted sampling if enabled
+    if config.USE_WEIGHTED_SAMPLING:
+        print("\nCreating weighted sampler for balanced batch sampling...")
+        train_sampler = create_weighted_sampler(train_labels, config.NUM_CLASSES)
+        train_loader = DataLoader(
+            train_dataset, 
+            batch_size=config.BATCH_SIZE, 
+            sampler=train_sampler  # Use sampler instead of shuffle
+        )
+        print("✓ Weighted sampling enabled - minority classes will appear more frequently")
+    else:
+        train_loader = DataLoader(train_dataset, batch_size=config.BATCH_SIZE, shuffle=True)
+    
     dev_loader = DataLoader(dev_dataset, batch_size=config.BATCH_SIZE, shuffle=False)
     test_loader = DataLoader(test_dataset, batch_size=config.BATCH_SIZE, shuffle=False)
     
-    # Initialize model
+    # Initialize model with optimal dropout rates
     print("\nInitializing BERTweet model...")
     model = BERTweetStanceClassifier(
         config.MODEL_NAME, 
         config.NUM_CLASSES,
-        dropout=0.3
+        dropout=config.DROPOUT,
+        hidden_dropout=config.HIDDEN_DROPOUT
     ).to(device)
     
-    # Compute class weights
-    train_labels = [config.LABEL2ID[label] for label in train_df['label']]
+    print(f"Model parameters:")
+    print(f"  Dropout: {config.DROPOUT:.4f}")
+    print(f"  Hidden Dropout: {config.HIDDEN_DROPOUT:.4f}")
+    
+    # Compute class weights (train_labels already computed above)
     class_weights = None
     
     if config.USE_CLASS_WEIGHTS:
         class_weights = compute_class_weights(
             train_labels, 
-            config.NUM_CLASSES,
-            config.MINORITY_CLASS_WEIGHT
+            config.NUM_CLASSES
         ).to(device)
         print(f"\nClass Weights: {class_weights.cpu().numpy()}")
+        for i, weight in enumerate(class_weights.cpu().numpy()):
+            print(f"  {config.ID2LABEL[i]}: {weight:.3f}")
     
-    # Define loss function
+    # Define loss function with label smoothing
     if config.USE_FOCAL_LOSS:
         criterion = FocalLoss(alpha=config.FOCAL_ALPHA, gamma=config.FOCAL_GAMMA)
-        print(f"Using Focal Loss (α={config.FOCAL_ALPHA}, γ={config.FOCAL_GAMMA})")
+        print(f"\nUsing Focal Loss (α={config.FOCAL_ALPHA}, γ={config.FOCAL_GAMMA})")
     else:
-        criterion = nn.CrossEntropyLoss(weight=class_weights)
-        print("Using Cross-Entropy Loss with class weights")
+        criterion = nn.CrossEntropyLoss(
+            weight=class_weights,
+            label_smoothing=config.LABEL_SMOOTHING
+        )
+        print(f"\nUsing Cross-Entropy Loss with:")
+        print(f"  - Balanced class weights")
+        print(f"  - Label smoothing: {config.LABEL_SMOOTHING}")
     
     # Define optimizer
     optimizer = torch.optim.AdamW(
@@ -568,7 +761,8 @@ def main():
         # Train
         train_loss, train_f1 = train_epoch(
             model, train_loader, optimizer, criterion, 
-            device, epoch, config.FREEZE_BERT_EPOCHS
+            device, epoch, config.FREEZE_BERT_EPOCHS,
+            gradient_accumulation_steps=config.GRADIENT_ACCUMULATION_STEPS
         )
         
         # Evaluate
