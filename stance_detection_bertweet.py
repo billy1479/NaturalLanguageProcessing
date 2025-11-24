@@ -24,6 +24,7 @@ from sklearn.metrics import (
     f1_score, precision_recall_fscore_support
 )
 from sklearn.model_selection import StratifiedKFold
+from imblearn.over_sampling import SMOTE
 import matplotlib.pyplot as plt
 import seaborn as sns
 from collections import Counter
@@ -53,34 +54,39 @@ class Config:
     # Training hyperparameters (from grid search best_hyperparameters.json)
     BATCH_SIZE = 8  # Optimal from grid search
     GRADIENT_ACCUMULATION_STEPS = 4  # Effective batch size = 32
-    LEARNING_RATE = 2.1719232969593622e-05  # Optimal from grid search
-    NUM_EPOCHS = 10  # Optimal from grid search (prevents overfitting)
+    LEARNING_RATE = 1.5e-05  # Reduced to prevent overfitting
+    NUM_EPOCHS = 15  # More epochs with early stopping
     WARMUP_RATIO = 0.09210080905033519  # Optimal from grid search
-    WEIGHT_DECAY = 0.030360322629674162  # Optimal from grid search
-    DROPOUT = 0.22632694072632453  # Optimal from grid search
-    HIDDEN_DROPOUT = 0.2199942098151145  # Optimal from grid search
+    WEIGHT_DECAY = 0.05  # Increased for stronger regularization
+    DROPOUT = 0.3  # Increased dropout
+    HIDDEN_DROPOUT = 0.3  # Increased hidden dropout
     
     # Class imbalance mitigation - ENHANCED FOR BETTER PERFORMANCE
     USE_CLASS_WEIGHTS = True
-    USE_WEIGHTED_SAMPLING = True  # WeightedRandomSampler for balanced batches
-    LABEL_SMOOTHING = 0.1  # Label smoothing to prevent overconfidence
+    USE_WEIGHTED_SAMPLING = False  # Disabled - too aggressive for this imbalance
+    LABEL_SMOOTHING = 0.15  # Increased label smoothing to combat overfitting
     # Compute weights automatically based on inverse frequency
     # No extreme manual weighting that can destabilize training
-    USE_FOCAL_LOSS = True  # Enable focal loss for better handling of hard examples
-    FOCAL_ALPHA = None  # Will use class weights instead
-    FOCAL_GAMMA = 2.0  # Standard gamma value
-    USE_FOCAL_LOSS = False  # Disable focal loss to simplify
+    USE_FOCAL_LOSS = False  # Disabled - use CrossEntropy with label smoothing
     FOCAL_ALPHA = 0.25
     FOCAL_GAMMA = 2.0
     
     # Training strategies
-    FREEZE_BERT_EPOCHS = 0  # Fine-tune from start for maximum performance
+    FREEZE_BERT_EPOCHS = 3  # Freeze BERT for 3 epochs to prevent overfitting
     USE_STRATIFIED_KFOLD = False  # Set to True for cross-validation
     N_SPLITS = 5
     
     # Data augmentation (set to True to enable)
     USE_AUGMENTATION = False  # Can enable for further boost
     AUGMENTATION_RATIO = 0.3  # Augment 30% of minority classes
+    
+    # SMOTE oversampling
+    USE_SMOTE = True  # Apply SMOTE to balance training data
+    SMOTE_K_NEIGHBORS = 3  # Number of nearest neighbors for SMOTE (reduced for small minority classes)
+    SMOTE_SAMPLING_STRATEGY = 0.5  # Balance minority classes to 50% of majority (not 100% to avoid overfitting)
+    
+    # Early stopping
+    EARLY_STOPPING_PATIENCE = 3  # Stop if no improvement for 3 epochs
     
     # Paths (adjust these to your data directory)
     DATA_DIR = "./rumorval/traindev"
@@ -204,6 +210,120 @@ def find_source_tweet_for_reply(reply_id, rumoureval_data_dir):
                     return source_id
     
     return None
+
+
+def apply_smote_to_dataframe(df, tokenizer, max_length, label2id, k_neighbors=3):
+    """
+    Apply SMOTE to balance the dataset by creating synthetic samples.
+    Uses TF-IDF features from concatenated text for SMOTE.
+    
+    Args:
+        df: DataFrame with source_text, reply_text, and label columns
+        tokenizer: Tokenizer for text processing
+        max_length: Maximum sequence length
+        label2id: Mapping from label strings to IDs
+        k_neighbors: Number of neighbors for SMOTE (default=3 for small classes)
+    
+    Returns:
+        Balanced DataFrame with original + synthetic samples
+    """
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    
+    print("\nApplying SMOTE for class balancing...")
+    print("Original class distribution:")
+    for label, count in df['label'].value_counts().items():
+        print(f"  {label}: {count}")
+    
+    # Combine source and reply text for feature extraction
+    df['combined_text'] = df['source_text'] + ' ' + df['reply_text']
+    
+    # Convert labels to numeric
+    y = df['label'].map(label2id).values
+    
+    # Create TF-IDF features (needed for SMOTE)
+    tfidf = TfidfVectorizer(max_features=500, ngram_range=(1, 2))
+    X_tfidf = tfidf.fit_transform(df['combined_text']).toarray()
+    
+    # Determine k_neighbors based on smallest class
+    class_counts = Counter(y)
+    min_class_count = min(class_counts.values())
+    k_neighbors = min(k_neighbors, min_class_count - 1)
+    
+    if k_neighbors < 1:
+        print("Warning: Smallest class has too few samples for SMOTE. Skipping SMOTE.")
+        df = df.drop('combined_text', axis=1)
+        return df
+    
+    print(f"Using k_neighbors={k_neighbors} for SMOTE")
+    
+    # Find majority class count
+    max_class_count = max(class_counts.values())
+    target_count = int(max_class_count * 0.5)  # Balance to 50% of majority
+    
+    # Create sampling strategy (only oversample minority classes to target_count)
+    sampling_strategy = {}
+    for class_id, count in class_counts.items():
+        if count < target_count:
+            sampling_strategy[class_id] = target_count
+    
+    if not sampling_strategy:
+        print("No minority classes need oversampling. Skipping SMOTE.")
+        df = df.drop('combined_text', axis=1)
+        return df
+    
+    print(f"Sampling strategy: {sampling_strategy}")
+    
+    # Apply SMOTE with partial balancing
+    smote = SMOTE(random_state=42, k_neighbors=k_neighbors, sampling_strategy=sampling_strategy)
+    X_resampled, y_resampled = smote.fit_resample(X_tfidf, y)
+    
+    print(f"\nSMOTE applied: {len(df)} -> {len(y_resampled)} samples")
+    
+    # Create inverse label mapping
+    id2label = {v: k for k, v in label2id.items()}
+    
+    # For synthetic samples, we need to generate realistic text
+    # We'll duplicate the closest real samples from the minority classes
+    df_resampled_list = []
+    
+    for i in range(len(y_resampled)):
+        if i < len(df):
+            # Original sample
+            df_resampled_list.append(df.iloc[i].to_dict())
+        else:
+            # Synthetic sample - find nearest neighbor from original data of same class
+            synthetic_label = y_resampled[i]
+            synthetic_features = X_resampled[i]
+            
+            # Find samples of the same class in original data
+            same_class_indices = np.where(y == synthetic_label)[0]
+            
+            if len(same_class_indices) > 0:
+                # Compute distance to all same-class samples
+                distances = np.linalg.norm(
+                    X_tfidf[same_class_indices] - synthetic_features, axis=1
+                )
+                nearest_idx = same_class_indices[np.argmin(distances)]
+                
+                # Copy the nearest sample's text with slight modification indicator
+                original_row = df.iloc[nearest_idx]
+                synthetic_row = {
+                    'tweet_id': f"synthetic_{i}",
+                    'source_text': original_row['source_text'],
+                    'reply_text': original_row['reply_text'],
+                    'label': id2label[synthetic_label],
+                    'combined_text': original_row['combined_text']
+                }
+                df_resampled_list.append(synthetic_row)
+    
+    df_resampled = pd.DataFrame(df_resampled_list)
+    df_resampled = df_resampled.drop('combined_text', axis=1)
+    
+    print("\nBalanced class distribution:")
+    for label, count in df_resampled['label'].value_counts().items():
+        print(f"  {label}: {count}")
+    
+    return df_resampled
 
 
 def load_rumoureval_data(data_dir, filename):
@@ -330,19 +450,27 @@ class FocalLoss(nn.Module):
     FL(p_t) = -α(1-p_t)^γ log(p_t)
     
     where:
-    - α balances importance of positive/negative examples
+    - α balances importance of positive/negative examples (per-class weights)
     - γ reduces loss for well-classified examples
     """
-    def __init__(self, alpha=0.25, gamma=2.0, reduction='mean'):
+    def __init__(self, alpha=None, gamma=2.0, reduction='mean'):
         super(FocalLoss, self).__init__()
-        self.alpha = alpha
+        self.alpha = alpha  # Can be None or tensor of class weights
         self.gamma = gamma
         self.reduction = reduction
     
     def forward(self, inputs, targets):
         ce_loss = nn.functional.cross_entropy(inputs, targets, reduction='none')
         pt = torch.exp(-ce_loss)
-        focal_loss = self.alpha * (1 - pt) ** self.gamma * ce_loss
+        focal_loss = (1 - pt) ** self.gamma * ce_loss
+        
+        # Apply alpha weights if provided
+        if self.alpha is not None:
+            if isinstance(self.alpha, torch.Tensor):
+                alpha_t = self.alpha[targets]
+                focal_loss = alpha_t * focal_loss
+            else:
+                focal_loss = self.alpha * focal_loss
         
         if self.reduction == 'mean':
             return focal_loss.mean()
@@ -450,7 +578,7 @@ class BERTweetStanceClassifier(nn.Module):
 def compute_class_weights(labels, num_classes):
     """
     Compute class weights for handling imbalance.
-    Uses simple inverse frequency weighting (balanced approach).
+    Uses sqrt smoothing to avoid extreme weights.
     """
     counts = Counter(labels)
     total = len(labels)
@@ -459,8 +587,8 @@ def compute_class_weights(labels, num_classes):
     for i in range(num_classes):
         count = counts.get(i, 1)
         freq = count / total
-        # Simple inverse frequency
-        weight = 1.0 / freq
+        # Sqrt smoothing - less aggressive than inverse frequency
+        weight = np.sqrt(1.0 / freq)
         weights.append(weight)
     
     weights = torch.FloatTensor(weights)
@@ -474,17 +602,18 @@ def compute_class_weights(labels, num_classes):
 def create_weighted_sampler(labels, num_classes):
     """
     Create WeightedRandomSampler for balanced batch sampling.
-    This ensures minority classes appear more frequently in training batches.
+    Uses sqrt smoothing to avoid over-aggressive oversampling.
     """
     # Count samples per class
     class_counts = Counter(labels)
     
-    # Compute weight for each class (inverse frequency)
+    # Compute weight for each class with sqrt smoothing
     class_weights = {}
     total = len(labels)
     for class_id in range(num_classes):
         count = class_counts.get(class_id, 1)
-        class_weights[class_id] = total / (num_classes * count)
+        # Use sqrt to smooth the weights (less aggressive)
+        class_weights[class_id] = np.sqrt(total / (num_classes * count))
     
     # Assign weight to each sample based on its class
     sample_weights = [class_weights[label] for label in labels]
@@ -706,6 +835,19 @@ def main():
     dev_df = load_rumoureval_data(config.DATA_DIR, config.DEV_FILE)
     test_df = load_rumoureval_data(config.DATA_DIR, config.TEST_FILE)
     
+    # Apply SMOTE to training data if enabled
+    if config.USE_SMOTE:
+        print(f"\n{'='*60}")
+        print("Applying SMOTE with Partial Balancing Strategy")
+        print(f"{'='*60}")
+        train_df = apply_smote_to_dataframe(
+            train_df, 
+            tokenizer, 
+            config.MAX_LENGTH, 
+            config.LABEL2ID,
+            k_neighbors=config.SMOTE_K_NEIGHBORS
+        )
+    
     # Print dataset statistics
     print(f"\nDataset Statistics:")
     print(f"  Training samples: {len(train_df)}")
@@ -804,6 +946,7 @@ def main():
     val_f1s = []
     best_val_f1 = 0.0
     best_model_state = None
+    patience_counter = 0
     
     for epoch in range(config.NUM_EPOCHS):
         print(f"\nEpoch {epoch+1}/{config.NUM_EPOCHS}")
@@ -829,11 +972,19 @@ def main():
         print(f"  Train Loss: {train_loss:.4f}, Train Macro-F1: {train_f1:.4f}")
         print(f"  Val Loss: {val_results['loss']:.4f}, Val Macro-F1: {val_results['macro_f1']:.4f}")
         
-        # Save best model
+        # Save best model and early stopping
         if val_results['macro_f1'] > best_val_f1:
             best_val_f1 = val_results['macro_f1']
             best_model_state = model.state_dict().copy()
+            patience_counter = 0
             print(f"  ✓ New best model! (Macro-F1: {best_val_f1:.4f})")
+        else:
+            patience_counter += 1
+            print(f"  No improvement (patience: {patience_counter}/{config.EARLY_STOPPING_PATIENCE})")
+            
+            if patience_counter >= config.EARLY_STOPPING_PATIENCE:
+                print(f"\n  Early stopping triggered after {epoch+1} epochs!")
+                break
     
     # Plot training diagnostics
     plot_training_history(train_losses, val_losses, train_f1s, val_f1s, config.OUTPUT_DIR)
