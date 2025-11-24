@@ -66,6 +66,9 @@ class Config:
     LABEL_SMOOTHING = 0.1  # Label smoothing to prevent overconfidence
     # Compute weights automatically based on inverse frequency
     # No extreme manual weighting that can destabilize training
+    USE_FOCAL_LOSS = True  # Enable focal loss for better handling of hard examples
+    FOCAL_ALPHA = None  # Will use class weights instead
+    FOCAL_GAMMA = 2.0  # Standard gamma value
     USE_FOCAL_LOSS = False  # Disable focal loss to simplify
     FOCAL_ALPHA = 0.25
     FOCAL_GAMMA = 2.0
@@ -340,6 +343,48 @@ class FocalLoss(nn.Module):
         ce_loss = nn.functional.cross_entropy(inputs, targets, reduction='none')
         pt = torch.exp(-ce_loss)
         focal_loss = self.alpha * (1 - pt) ** self.gamma * ce_loss
+        
+        if self.reduction == 'mean':
+            return focal_loss.mean()
+        elif self.reduction == 'sum':
+            return focal_loss.sum()
+        else:
+            return focal_loss
+
+
+class FocalLoss(nn.Module):
+    """
+    Focal Loss for addressing class imbalance.
+    Focuses training on hard-to-classify examples.
+    
+    FL(p_t) = -α(1-p_t)^γ log(p_t)
+    
+    where:
+    - α (alpha) balances importance of different classes (class weights)
+    - γ (gamma) reduces loss for well-classified examples (focusing parameter)
+    
+    When gamma=0, focal loss is equivalent to cross-entropy.
+    Higher gamma values increase focus on hard examples.
+    """
+    def __init__(self, alpha=None, gamma=2.0, reduction='mean'):
+        super(FocalLoss, self).__init__()
+        self.alpha = alpha  # Class weights tensor
+        self.gamma = gamma
+        self.reduction = reduction
+    
+    def forward(self, inputs, targets):
+        # Calculate cross-entropy loss per sample
+        ce_loss = nn.functional.cross_entropy(
+            inputs, targets, 
+            weight=self.alpha, 
+            reduction='none'
+        )
+        
+        # Calculate pt (probability of correct class)
+        pt = torch.exp(-ce_loss)
+        
+        # Apply focal loss formula: (1-pt)^gamma * ce_loss
+        focal_loss = ((1 - pt) ** self.gamma) * ce_loss
         
         if self.reduction == 'mean':
             return focal_loss.mean()
@@ -724,8 +769,14 @@ def main():
     
     # Define loss function with label smoothing
     if config.USE_FOCAL_LOSS:
-        criterion = FocalLoss(alpha=config.FOCAL_ALPHA, gamma=config.FOCAL_GAMMA)
-        print(f"\nUsing Focal Loss (α={config.FOCAL_ALPHA}, γ={config.FOCAL_GAMMA})")
+        criterion = FocalLoss(
+            alpha=class_weights,  # Use computed class weights
+            gamma=config.FOCAL_GAMMA
+        )
+        print(f"\nUsing Focal Loss with:")
+        print(f"  - Gamma (γ): {config.FOCAL_GAMMA}")
+        print(f"  - Alpha (class weights): enabled")
+        print(f"  ✓ This will focus training on hard-to-classify examples")
     else:
         criterion = nn.CrossEntropyLoss(
             weight=class_weights,
