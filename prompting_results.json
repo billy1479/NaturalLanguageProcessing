@@ -1,31 +1,56 @@
 {
   "zero_shot": {
-    "macro_f1": 0.5193595041322314,
+    "macro_f1": 0.5044364298906804,
     "prompt_template": "<|system|>\nYou are an expert at classifying the stance of reply tweets. You must analyze the relationship between a source tweet and a reply tweet, then classify the stance as exactly one of: support, deny, query, or comment.\n\nStance Definitions:\n- support: The reply agrees with, endorses, or supports the source tweet's claim or message\n- deny: The reply disagrees with, refutes, or contradicts the source tweet's claim or message  \n- query: The reply questions the source tweet or asks for more information/clarification about the claim\n- comment: The reply makes a related observation or comment without clear agreement or disagreement<|end|>\n<|user|>\nSource Tweet: {source_text}\n\n{conversation_context}Reply Tweet: {reply_text}\n\nWhat is the reply's stance toward the source tweet? Respond with ONLY one word (lowercase): support, deny, query, or comment<|end|>\n<|assistant|>\nClassification: "
   },
   "few_shot": {
-    "macro_f1": 0.5020036859368274,
+    "macro_f1": 0.46279761904761907,
     "prompt_template": "<|system|>\nYou are an expert at classifying the stance of reply tweets. You must analyze the relationship between a source tweet and a reply tweet, then classify the stance as exactly one of: support, deny, query, or comment.\n\nStance Definitions:\n- support: The reply agrees with, endorses, or supports the source tweet's claim or message\n- deny: The reply disagrees with, refutes, or contradicts the source tweet's claim or message\n- query: The reply questions the source tweet or asks for more information/clarification about the claim\n- comment: The reply makes a related observation or comment without clear agreement or disagreement\n\nExamples:\n\nSource Tweet: {ex1_source}\n{ex1_context}Reply Tweet: {ex1_reply}\nClassification: {ex1_label}\n\nSource Tweet: {ex2_source}\n{ex2_context}Reply Tweet: {ex2_reply}\nClassification: {ex2_label}\n\nSource Tweet: {ex3_source}\n{ex3_context}Reply Tweet: {ex3_reply}\nClassification: {ex3_label}\n\nSource Tweet: {ex4_source}\n{ex4_context}Reply Tweet: {ex4_reply}\nClassification: {ex4_label}<|end|>\n<|user|>\nNow classify this tweet:\n\nSource Tweet: {source_text}\n{conversation_context}Reply Tweet: {reply_text}\n\nRespond with ONLY one word (lowercase): support, deny, query, or comment<|end|>\n<|assistant|>\nClassification: ",
     "examples": [
       {
         "label": "support",
-        "source": "Charlie Hebdo shooting latest: 12 dead and gunmen still at large http://t.co/6jRqXgPogM http://t.co/",
-        "reply": "Dua belas.\n\nRT @thei100: Charlie Hebdo shooting latest: 12 dead and gunmen still at large http://t.c"
+        "source": "to be clear: an unarmed teenager POSSIBLY stealing a box of cigars does not warrant being shot to de",
+        "reply": "@thelittleidiot agreed. Being shot for possibly stealing cigars isn't karma, it's excessive force th"
+      },
+      {
+        "label": "support",
+        "source": "Hostage-taker at Paris store demands release of #KouachiBrothers, police union spokesman says. http:",
+        "reply": "@DAVIDMDRAIMAN @marrty96 agreed, its convenient they forgot to mention that detail."
+      },
+      {
+        "label": "support",
+        "source": "Question for #Ferguson police chief? If OFFICER DARREN WILSON was in pursuit of a robbery suspect, w",
+        "reply": "@DanteB4u I could not agree more, it just plain sounds preposterous. And why did he NOT get OUT of t"
       },
       {
         "label": "deny",
-        "source": "Remarkably, despite the military-style police presence in #Ferguson, a known killer was able to skip",
-        "reply": "@TheDailyEdge What's that they say? \"If he's not guilty, then why did he run?!\""
+        "source": "NSW Police confirm 5 hostages have emerged from #sydneysiege and they are negotiating: \"It might tak",
+        "reply": "@drusudy @BBCBreaking Muslims are a problem all around the world and your statement is false and a l"
+      },
+      {
+        "label": "deny",
+        "source": "#SYDNEYSIEGE: Hostage-takers \u2018have suicide belts, demand radio convo with #Abbott\u2019 \u2013 report http://t",
+        "reply": "@RT_com FALSE FLAG OPERATION CIA BLACK OP"
       },
       {
         "label": "query",
-        "source": "Full statement from PM Abbott on #Sydneysiege #MartinPlace #Lindt. http://t.co/7ilKZGNBDz",
-        "reply": "@latikambourke Isn't it etiquette to remove names from a press release?"
+        "source": "Police reports released this morning indicate Mike Brown was a suspect in a \"strong-armed\" robbery i",
+        "reply": "@DIANAZOGA @AntonioFrench Antonio French tweeted this vid 4 days ago. Is this the same robbery and m"
       },
       {
         "label": "comment",
-        "source": "Gunman's headband reads, \"We are your soldiers O Muhammad\".\n#MartinPlace #SydneySiege http://t.co/gg",
-        "reply": "@majanahi @princekhattab  these people are but a tiny minority but sadly contaminate world opinion"
+        "source": "Uber Sydney trips from CBD will be free for riders. Higher rates are still in place to encourage dri",
+        "reply": "@Uber_Sydney @mtats Thanks uber! I got everyone here at work now downloading your app :)"
+      },
+      {
+        "label": "comment",
+        "source": "\u201c@LePoint: #CharlieHebdo : \u201cThe cartoonists Charb &amp; cabu are dead.\u201d http://t.co/7USD83cQd2 http:",
+        "reply": "@Colvinius @MartinRJay  Saw that b4, thanks anyway"
+      },
+      {
+        "label": "comment",
+        "source": "UPDATE: 13 people being held hostage in #Sydney shop, Opera House evacuated after suspicious package",
+        "reply": "@FoxNews Thanks Diane Feinstein and Obama for releasing our CIA report. Now ISIS is more bolden."
       }
     ]
   }
