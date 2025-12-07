@@ -514,8 +514,15 @@ def plot_token_distribution_comparison(comparison_results):
     stance_dist = comparison_results['stance_distinctive']
     if not stance_dist.empty:
         ax1 = axes[0]
-        # Cap infinite values for display
-        ratios = stance_dist['stance_ratio'].replace([np.inf], stance_dist['stance_ratio'].replace([np.inf], np.nan).max() * 1.5).values
+        # Handle infinite values: replace with a reasonable max for display
+        ratios = stance_dist['stance_ratio'].values.copy()
+        finite_ratios = ratios[np.isfinite(ratios)]
+        if len(finite_ratios) > 0:
+            max_finite = finite_ratios.max()
+        else:
+            max_finite = 10  # Default if all are infinite
+        ratios = np.where(np.isinf(ratios), max_finite * 1.5, ratios)
+        
         y_pos = np.arange(len(stance_dist))
         ax1.barh(y_pos, ratios, color='#3498db')
         ax1.set_yticks(y_pos)
@@ -528,8 +535,15 @@ def plot_token_distribution_comparison(comparison_results):
     comment_dist = comparison_results['comment_distinctive']
     if not comment_dist.empty:
         ax2 = axes[1]
-        # Cap infinite values for display
-        ratios = comment_dist['comment_ratio'].replace([np.inf], comment_dist['comment_ratio'].replace([np.inf], np.nan).max() * 1.5).values
+        # Handle infinite values: replace with a reasonable max for display
+        ratios = comment_dist['comment_ratio'].values.copy()
+        finite_ratios = ratios[np.isfinite(ratios)]
+        if len(finite_ratios) > 0:
+            max_finite = finite_ratios.max()
+        else:
+            max_finite = 10  # Default if all are infinite
+        ratios = np.where(np.isinf(ratios), max_finite * 1.5, ratios)
+        
         y_pos = np.arange(len(comment_dist))
         ax2.barh(y_pos, ratios, color='#95a5a6')
         ax2.set_yticks(y_pos)
@@ -1019,6 +1033,116 @@ def run_full_analytics(df, output_dir='analytics_output'):
 
 
 # =============================================================================
+# CSV EXPORT FOR CLASSIFIER TRAINING
+# =============================================================================
+
+def export_training_csv(df, output_dir='analytics_output'):
+    """
+    Export the dataset to CSV format for training stance detection classifiers.
+    
+    Creates multiple CSV files:
+    1. Full dataset with all columns
+    2. Simplified dataset with just text and labels
+    3. Train/dev split files
+    
+    Parameters:
+    -----------
+    df : pd.DataFrame
+        DataFrame with columns: tweet_id, source_text, reply_text, stance
+    output_dir : str
+        Directory to save CSV files
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # Standardize stance labels to lowercase
+    df = df.copy()
+    df['stance'] = df['stance'].str.lower()
+    
+    # Create numeric label encoding
+    label_map = {'support': 0, 'deny': 1, 'query': 2, 'comment': 3}
+    df['stance_label'] = df['stance'].map(label_map)
+    
+    # Add preprocessed text column (cleaned version)
+    df['reply_text_cleaned'] = df['reply_text'].apply(
+        lambda x: ' '.join(preprocess_tweet(x, remove_stopwords=False, lowercase=True)) if isinstance(x, str) else ''
+    )
+    
+    # Add text length features
+    df['reply_length'] = df['reply_text'].apply(lambda x: len(str(x)) if pd.notna(x) else 0)
+    df['reply_word_count'] = df['reply_text'].apply(lambda x: len(str(x).split()) if pd.notna(x) else 0)
+    
+    # Add binary stance indicator (stance vs comment)
+    df['is_stance'] = df['stance'].isin(['support', 'deny', 'query']).astype(int)
+    
+    # 1. Export full dataset
+    full_csv_path = os.path.join(output_dir, 'rumoureval_stance_full.csv')
+    df.to_csv(full_csv_path, index=False)
+    print(f"Exported full dataset: {full_csv_path} ({len(df)} samples)")
+    
+    # 2. Export simplified dataset (just what's needed for training)
+    simple_df = df[['tweet_id', 'reply_text', 'reply_text_cleaned', 'stance', 'stance_label']].copy()
+    simple_csv_path = os.path.join(output_dir, 'rumoureval_stance_simple.csv')
+    simple_df.to_csv(simple_csv_path, index=False)
+    print(f"Exported simple dataset: {simple_csv_path}")
+    
+    # 3. Export with source context (for context-aware models)
+    context_df = df[['tweet_id', 'source_text', 'reply_text', 'reply_text_cleaned', 'stance', 'stance_label']].copy()
+    context_csv_path = os.path.join(output_dir, 'rumoureval_stance_with_context.csv')
+    context_df.to_csv(context_csv_path, index=False)
+    print(f"Exported context dataset: {context_csv_path}")
+    
+    # 4. Create stratified train/dev split (80/20)
+    from sklearn.model_selection import train_test_split
+    
+    train_df, dev_df = train_test_split(
+        df, 
+        test_size=0.2, 
+        random_state=RANDOM_SEED,
+        stratify=df['stance']  # Maintain class distribution
+    )
+    
+    train_csv_path = os.path.join(output_dir, 'rumoureval_stance_train.csv')
+    dev_csv_path = os.path.join(output_dir, 'rumoureval_stance_dev.csv')
+    
+    train_df.to_csv(train_csv_path, index=False)
+    dev_df.to_csv(dev_csv_path, index=False)
+    
+    print(f"Exported train split: {train_csv_path} ({len(train_df)} samples)")
+    print(f"Exported dev split: {dev_csv_path} ({len(dev_df)} samples)")
+    
+    # Print class distribution summary
+    print("\n" + "-"*40)
+    print("CLASS DISTRIBUTION IN EXPORTED DATA")
+    print("-"*40)
+    print("\nFull dataset:")
+    print(df['stance'].value_counts())
+    print(f"\nTrain set ({len(train_df)} samples):")
+    print(train_df['stance'].value_counts())
+    print(f"\nDev set ({len(dev_df)} samples):")
+    print(dev_df['stance'].value_counts())
+    
+    # 5. Export label mapping for reference
+    label_info = pd.DataFrame({
+        'stance': list(label_map.keys()),
+        'label_id': list(label_map.values()),
+        'count': [len(df[df['stance'] == s]) for s in label_map.keys()],
+        'percentage': [len(df[df['stance'] == s]) / len(df) * 100 for s in label_map.keys()]
+    })
+    label_info_path = os.path.join(output_dir, 'label_mapping.csv')
+    label_info.to_csv(label_info_path, index=False)
+    print(f"\nExported label mapping: {label_info_path}")
+    
+    return {
+        'full_path': full_csv_path,
+        'simple_path': simple_csv_path,
+        'context_path': context_csv_path,
+        'train_path': train_csv_path,
+        'dev_path': dev_csv_path,
+        'label_map': label_map
+    }
+
+
+# =============================================================================
 # MAIN EXECUTION
 # =============================================================================
 
@@ -1042,6 +1166,12 @@ if __name__ == "__main__":
     
     # Run the full analytics pipeline
     results = run_full_analytics(df, output_dir='analytics_output')
+    
+    # Export data to CSV for classifier training
+    print("\n" + "="*80)
+    print("EXPORTING DATA FOR CLASSIFIER TRAINING")
+    print("="*80)
+    csv_paths = export_training_csv(df, output_dir='analytics_output')
     
     print("\n" + "="*80)
     print("SUMMARY OF KEY FINDINGS")
