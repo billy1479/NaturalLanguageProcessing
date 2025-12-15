@@ -1,0 +1,32 @@
+{
+  "zero_shot": {
+    "macro_f1": 0.5193595041322314,
+    "prompt_template": "<|system|>\nYou are an expert at classifying the stance of reply tweets. You must analyze the relationship between a source tweet and a reply tweet, then classify the stance as exactly one of: support, deny, query, or comment.\n\nStance Definitions:\n- support: The reply agrees with, endorses, or supports the source tweet's claim or message\n- deny: The reply disagrees with, refutes, or contradicts the source tweet's claim or message  \n- query: The reply questions the source tweet or asks for more information/clarification about the claim\n- comment: The reply makes a related observation or comment without clear agreement or disagreement<|end|>\n<|user|>\nSource Tweet: {source_text}\n\n{conversation_context}Reply Tweet: {reply_text}\n\nWhat is the reply's stance toward the source tweet? Respond with ONLY one word (lowercase): support, deny, query, or comment<|end|>\n<|assistant|>\nClassification: "
+  },
+  "few_shot": {
+    "macro_f1": 0.5020036859368274,
+    "prompt_template": "<|system|>\nYou are an expert at classifying the stance of reply tweets. You must analyze the relationship between a source tweet and a reply tweet, then classify the stance as exactly one of: support, deny, query, or comment.\n\nStance Definitions:\n- support: The reply agrees with, endorses, or supports the source tweet's claim or message\n- deny: The reply disagrees with, refutes, or contradicts the source tweet's claim or message\n- query: The reply questions the source tweet or asks for more information/clarification about the claim\n- comment: The reply makes a related observation or comment without clear agreement or disagreement\n\nExamples:\n\nSource Tweet: {ex1_source}\n{ex1_context}Reply Tweet: {ex1_reply}\nClassification: {ex1_label}\n\nSource Tweet: {ex2_source}\n{ex2_context}Reply Tweet: {ex2_reply}\nClassification: {ex2_label}\n\nSource Tweet: {ex3_source}\n{ex3_context}Reply Tweet: {ex3_reply}\nClassification: {ex3_label}\n\nSource Tweet: {ex4_source}\n{ex4_context}Reply Tweet: {ex4_reply}\nClassification: {ex4_label}<|end|>\n<|user|>\nNow classify this tweet:\n\nSource Tweet: {source_text}\n{conversation_context}Reply Tweet: {reply_text}\n\nRespond with ONLY one word (lowercase): support, deny, query, or comment<|end|>\n<|assistant|>\nClassification: ",
+    "examples": [
+      {
+        "label": "support",
+        "source": "Charlie Hebdo shooting latest: 12 dead and gunmen still at large http://t.co/6jRqXgPogM http://t.co/",
+        "reply": "Dua belas.\n\nRT @thei100: Charlie Hebdo shooting latest: 12 dead and gunmen still at large http://t.c"
+      },
+      {
+        "label": "deny",
+        "source": "Remarkably, despite the military-style police presence in #Ferguson, a known killer was able to skip",
+        "reply": "@TheDailyEdge What's that they say? \"If he's not guilty, then why did he run?!\""
+      },
+      {
+        "label": "query",
+        "source": "Full statement from PM Abbott on #Sydneysiege #MartinPlace #Lindt. http://t.co/7ilKZGNBDz",
+        "reply": "@latikambourke Isn't it etiquette to remove names from a press release?"
+      },
+      {
+        "label": "comment",
+        "source": "Gunman's headband reads, \"We are your soldiers O Muhammad\".\n#MartinPlace #SydneySiege http://t.co/gg",
+        "reply": "@majanahi @princekhattab  these people are but a tiny minority but sadly contaminate world opinion"
+      }
+    ]
+  }
+}
